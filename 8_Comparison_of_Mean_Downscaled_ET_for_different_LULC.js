@@ -20,6 +20,7 @@ var lulcPoints = [                                                    // ← UPD
 // Image Collections — update only if switching to a different sensor/product version
 var LANDSAT_COL = "LANDSAT/LC08/C02/T1_L2";        // Landsat 8 Collection 2 Tier 1
 var GLDAS_COL   = "NASA/GLDAS/V021/NOAH/G025/T3H";  // GLDAS climate drivers
+var NODATA = -9999;
 // ============================================================================
 
 // 1. SETUP & GEOMETRY
@@ -74,15 +75,16 @@ var rawMonthly = ee.ImageCollection.fromImages(ee.List.sequence(1, 12).map(funct
 
 var interpolatedMonthly = rawMonthly.map(function(img) {
   var time      = img.get('system:time_start');
-  var neighbors = rawMonthly.select('ET').filterDate(ee.Date(time).advance(-60, 'day'), ee.Date(time).advance(60, 'day'));
-  return img.select('ET').unmask(neighbors.mean()).unmask(0)  // Interpolation
+  var neighbors = rawMonthly.select('ET').filterDate(ee.Date(time).advance(-30, 'day'), ee.Date(time).advance(30, 'day'));
+  return img.select('ET').unmask(neighbors.mean()).unmask(NODATA)  // Interpolation
     .set('month', img.get('month')).set('system:time_start', time);
 });
 
 // 4. CHARTING & DYNAMIC VISUALIZATION
 var chartData = interpolatedMonthly.map(function(img) {
   return allRegions.map(function(feature) {
-    var meanVal = img.reduceRegion({reducer: ee.Reducer.mean(), geometry: feature.geometry(), scale: 30}).get('ET');
+    var statsImg = img.updateMask(img.neq(NODATA));
+    var meanVal = statsImg.reduceRegion({reducer: ee.Reducer.mean(), geometry: feature.geometry(), scale: 30}).get('ET');
     return ee.Feature(null, {'ET': meanVal, 'Month': img.get('month'), 'LULC': feature.get('LULC')});
   });
 }).flatten();

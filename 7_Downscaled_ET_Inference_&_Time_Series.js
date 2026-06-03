@@ -21,6 +21,7 @@ var GLDAS_COL   = "NASA/GLDAS/V021/NOAH/G025/T3H"; // GLDAS climate drivers
 
 // Visualization palette
 var palette = ['#8B4513', '#F5F5DC', '#C1D7AE', '#228B22', '#004400']; // ← UPDATE if desired
+var NODATA = -9999;
 // ============================================================================
 
 // 1. ASSETS SETUP
@@ -82,7 +83,7 @@ var predictedET  = predictDailyET(inferenceL8).clip(region);
 var modisET      = modisCol
   .filterDate(ee.Date(dateRange[0]).advance(-8, 'day'), ee.Date(dateRange[1]).advance(1, 'day'))
   .sort('system:time_start', false)
-  .first().select('ET').divide(8).unmask(0).clip(region);
+  .first().select('ET').divide(8).unmask(NODATA).clip(region);
 
 // Annual Time Series with Neighbor-Based Interpolation
 var months     = ee.List.sequence(1, 12);
@@ -95,14 +96,15 @@ var rawMonthly = ee.ImageCollection.fromImages(months.map(function(m) {
 
 var interpolatedMonthly = rawMonthly.map(function(img) {
   var time      = img.get('system:time_start');
-  var neighbors = rawMonthly.select('Predicted_ET').filterDate(ee.Date(time).advance(-60, 'day'), ee.Date(time).advance(60, 'day'));
-  var etInterp  = img.select('Predicted_ET').unmask(neighbors.mean()).unmask(0);
+  var neighbors = rawMonthly.select('Predicted_ET').filterDate(ee.Date(time).advance(-30, 'day'), ee.Date(time).advance(30, 'day'));
+  var etInterp  = img.select('Predicted_ET').unmask(neighbors.mean()).unmask(NODATA);
   return etInterp.addBands(img.select('MODIS_ET')).set('month', img.get('month')).set('system:time_start', time);
 });
 
 // 4. CHARTING & DYNAMIC VISUALIZATION
 var monthlyStats = interpolatedMonthly.map(function(img) {
-  var res = img.reduceRegion({reducer: ee.Reducer.mean(), geometry: region, scale: 30});
+  var statsImg = img.updateMask(img.neq(NODATA));
+  var res = statsImg.reduceRegion({reducer: ee.Reducer.mean(), geometry: region, scale: 30});
   return ee.Feature(null, res).set('month', img.get('month'));
 });
 
@@ -115,7 +117,8 @@ print(ui.Chart.feature.byFeature(monthlyStats, 'month', ['Predicted_ET', 'MODIS_
 }));
 
 // DYNAMIC SCALING CALCULATION
-var visStats = predictedET.addBands(modisET.rename('MODIS_ET')).reduceRegion({
+var modisETMasked = modisET.updateMask(modisET.neq(NODATA));
+var visStats = predictedET.addBands(modisETMasked.rename('MODIS_ET')).reduceRegion({
   reducer: ee.Reducer.min().combine(ee.Reducer.max(), '', true),
   geometry: region,
   scale: 30,
@@ -130,7 +133,7 @@ visStats.evaluate(function(s) {
   
   Map.centerObject(region, 14);
   Map.addLayer(inferenceL8.clip(region), {bands: ['SR_B4', 'SR_B3', 'SR_B2'], min: 7000, max: 15000}, '1. Landsat RGB (Selected Range)');
-  Map.addLayer(modisET, vis, '2. MODIS ET 500m (Dynamic)');
+  Map.addLayer(modisETMasked, vis, '2. MODIS ET 500m (Dynamic)');
   Map.addLayer(predictedET, vis, '3. Downscaled ET 30m (Dynamic)');
   
   print('Inference Complete. Absolute Range (0.1mm):', minVal.toFixed(2), 'to', maxVal.toFixed(2));
